@@ -51,7 +51,6 @@
 - [License](#license)
 - [Donate](#donate)
 - [Contact](#contact)
-
 - [SudoSeek Website #1](https://pepperlinux.github.io/SudoSeek/)
 
 ---

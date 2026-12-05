@@ -12,6 +12,22 @@
     color:#fff;
     border-radius:32px;
 
+    background:linear-gradient(160deg, rgba(255,255,255,.14) 0%, rgba(255,255,255,0) 40%), rgba(14,22,28,.30);
+
+
+    -webkit-backdrop-filter:blur(3px) saturate(1.5) brightness(.96);
+            backdrop-filter:blur(3px) saturate(1.5) brightness(.96);
+    
+            backdrop-filter:url(#lens) blur(1.5px) saturate(1.5) brightness(.96);
+
+    box-shadow:
+      inset 2px 2px 1.5px -0.5px rgba(255,255,255,.85),
+      inset -1.5px -1.5px 1.5px -0.5px rgba(255,255,255,.45),
+      inset 0 0 0 1px rgba(255,255,255,.10),
+      inset 0 0 30px rgba(255,255,255,.06),
+      0 0 0 1px rgba(0,0,0,.22),
+      0 18px 44px rgba(0,0,0,.30);
+
 
   .glass::before{
     content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
@@ -97,7 +113,7 @@
    background:
      radial-gradient(cirde at 20% 20%, rgba(0,229,255,.25), transparent 40%),
      radial-gradient(cirde at 80% 70%, rgba(125,70,255,.25), transparent 45%),
-     #0a0b10;
+     background: #0a0b10;
  }
 </style></head>
 <body>

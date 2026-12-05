@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<title>SudoSeek </title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{font-family:Inter,system-ui,-apple-system,"Segoe UI",sans-serif;color:#fff;background:#0a0f14}
+  section{position:relative;min-height:100vh;display:grid;place-items:center;overflow:hidden}
+  .scene{position:absolute;inset:0;width:100%;height:100%}  
+
+
+  .glass{
+    position:relative;
+    isolation:isolate;
+    color:#fff;
+    border-radius:32px;
+
+
+    background:linear-gradient(160deg, rgba(255,255,255,.14) 0%, rgba(255,255,255,0) 40%), rgba(14,22,28,.30);
+
+
+    -webkit-backdrop-filter:blur(3px) saturate(1.5) brightness(.96);
+            backdrop-filter:blur(3px) saturate(1.5) brightness(.96);
+    
+            backdrop-filter:url(#lens) blur(1.5px) saturate(1.5) brightness(.96);
+
+    box-shadow:
+      inset 2px 2px 1.5px -0.5px rgba(255,255,255,.85),
+      inset -1.5px -1.5px 1.5px -0.5px rgba(255,255,255,.45),
+      inset 0 0 0 1px rgba(255,255,255,.10),
+      inset 0 0 30px rgba(255,255,255,.06),
+      0 0 0 1px rgba(0,0,0,.22),
+      0 18px 44px rgba(0,0,0,.30);
+  }
+  
+  .glass::before{
+    content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:-1;
+    background:
+      radial-gradient(90% 60% at 20% -15%, rgba(255,255,255,.5), rgba(255,255,255,0) 60%),
+      linear-gradient(0deg, rgba(0,0,0,.10), rgba(0,0,0,0) 40%);
+    mix-blend-mode:soft-light;
+  }
+  .glass > *{position:relative}
+
+ 
+  .glass-wavy{
+    background:linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,.03) 50%, rgba(20,24,30,.18));
+    -webkit-backdrop-filter:blur(10px) saturate(1.3) brightness(.95);
+            backdrop-filter:blur(10px) saturate(1.3) brightness(.95);
+            backdrop-filter:url(#wavy) blur(3px) saturate(1.3) brightness(.95);
+  }
+
+  
+  .nav{display:flex;gap:6px;padding:12px 18px;border-radius:999px}
+  .nav a{display:flex;flex-direction:column;align-items:center;gap:6px;width:92px;padding:6px 0;
+         font-size:15px;font-weight:600;text-decoration:none;color:#fff;text-shadow:0 1px 6px rgba(0,0,0,.35)}
+  .nav svg{width:34px;height:34px;filter:drop-shadow(0 1px 4px rgba(0,0,0,.35))}
+
+  
+  .menu{width:min(92vw,750px);padding:8px 0;border-radius:26px}
+  .stack{position:relative;display:flex;flex-direction:column;align-items:center;gap:3vh}
+  .menu a{display:flex;align-items:center;gap:20px;padding:0 38px;height:clamp(52px,10.5vh,94px);font-size:clamp(20px,3.6vh,30px);font-weight:500;
+          color:#fff;text-decoration:none;text-shadow:0 1px 8px rgba(0,0,0,.4)}
+  .menu a svg{width:34px;height:34px;flex:none}
+  .menu hr{border:0;height:2px;margin:6px 0;background:rgba(255,255,255,.85)}
+  .title{text-align:center;font-size:clamp(40px,8vh,96px);font-weight:700;
+         letter-spacing:-.01em;text-shadow:0 4px 30px rgba(0,0,0,.35)}
+  .small{position:absolute;bottom:3.5vh;left:0;right:0;text-align:center;font-size:20px;opacity:.9}
+  svg.i{fill:none;stroke:#fff;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+  .search {
+    position: relative;
+    align-items: center;
+    display: flex;
+    justify-content: center;
+    height: 100vh;
+    position: relative;
+    align-items: top;
+    display: flex;
+    flex-direction: column;
+    flex-direction: column;
+  }
+  
+  .search-bar {
+    height: 100px;
+    justify-content: top;
+    position: relative;
+    align-items: top;
+    display: flex;
+    flex-direction: column;
+    height: 50px;
+    width: 75%;
+    justify-content: top;
+    flex-direction: column;
+    margin-top: 10px
+    
+  }
+
+  .logo {
+    height: 120px;
+    width: auto;
+    
+    
+  }
+
+  .logo-text {
+    margin-top: -15px
+  }
+
+  .footer {
+    justify-content: bottom;
+    align-items: center;
+    display: flex;
+    flex-direction: column;
+  }
+</style></head>
+<body>
+
+<div class="search">
+    <img src="https://github.com/PepperLinux/SudoSeek/blob/main/logo.png?raw=true" class="logo">
+    <p class="logo-text">SudoSeek</p>
+    <input type="text" id="search" class="glass search-bar" placeholder="      SudoSeek: Search Without Limits ">
+</div>
+
+<div class="footer">
+  <div class="">
+    <a href="https://github.com/pepperlinux/SudoSeek/">Github</a>
+  </div>
+</div>
+
+</body></html>

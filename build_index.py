@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""Turn Index/*.jsonl into the small search files the website downloads.
- 
-GitHub runs this for you (.github/workflows/search-index.yml).
-    python3 build_index.py Index out_dir [--no-icons]
-"""
+
+
  
 import base64
 import glob
@@ -19,14 +16,14 @@ from array import array
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
  
-from web_build import extract_item, shard_of, words
+from web_build import OFFICIAL, extract_item, shard_of, words
  
 SHARDS = 2048
 CHUNK = 64
 MAX_ICON = 40_000
  
  
-# ---------------------------------------------------------------- website logos
+# ---------------------------------------------------------------- for website logos only for this part
  
 class IconLinks(html.parser.HTMLParser):
     def __init__(self):
@@ -92,7 +89,7 @@ def fetch_icon(origin: str) -> str:
     return ""
  
  
-# ---------------------------------------------------------------- index
+
  
 def records(folder: str):
     for path in sorted(glob.glob(os.path.join(folder, "*.jsonl"))):
@@ -105,7 +102,7 @@ def records(folder: str):
  
 def snippet(obj: dict) -> str:
     desc = " ".join(str(obj.get("description") or "").split())
-    if len(desc) < 40:  # use the first real sentences, not the page's menu
+    if len(desc) < 40:  
         lines = [l.strip() for l in str(obj.get("text") or "").split("\n")]
         body = " ".join(l for l in lines if len(l) >= 60)[:600]
         desc = " ".join((body or desc or " ".join(lines)[:600]).split())
@@ -132,18 +129,26 @@ def main(src: str, out: str, icons_wanted: bool = True):
     average = max(1.0, lengths / max(1, len(seen)))
     print(f"{len(seen)} pages from {len(origins)} sites", flush=True)
  
-    icons = {}
+    icons, official = {}, {}
     if icons_wanted:
         with ThreadPoolExecutor(32) as pool:
+            addresses = sorted(set(OFFICIAL.values()))
+            found = pool.map(fetch_icon, ["https://" + a.split("/")[0] for a in addresses])
+            official = {a: i for a, i in zip(addresses, found) if i}
             icons = {h: i for h, i in zip(origins, pool.map(fetch_icon, origins.values())) if i}
         print(f"Got logos for {len(icons)} sites", flush=True)
  
-    icon_files = {}  # site -> file holding its logo
+    icon_files = {}  
     for host, uri in icons.items():
         icon_files[host] = hashlib.sha256(uri.encode()).hexdigest()[:16]
         write_gz(os.path.join(out, "icons", icon_files[host] + ".gz"), uri.encode())
  
-    postings: dict[str, array] = {}  # word -> [previous id, delta<<8 | weight, ...]
+    official_files = {}
+    for address, uri in official.items():
+        official_files[address] = hashlib.sha256(uri.encode()).hexdigest()[:16]
+        write_gz(os.path.join(out, "icons", official_files[address] + ".gz"), uri.encode())
+ 
+    postings: dict[str, array] = {}  
     digest = hashlib.sha256()
     docs, count = [], 0
  
@@ -196,11 +201,14 @@ def main(src: str, out: str, icons_wanted: bool = True):
         digest.update(data)
         write_gz(os.path.join(out, "terms", f"{number:04d}.gz"), data)
  
+    digest.update(json.dumps([OFFICIAL, official_files], sort_keys=True).encode())
     with open(os.path.join(out, "meta.json"), "w") as f:
-        json.dump({"build": digest.hexdigest()[:12], "docs": count, "shards": SHARDS, "chunk": CHUNK}, f)
+        json.dump({"build": digest.hexdigest()[:12], "docs": count, "shards": SHARDS, "chunk": CHUNK,
+                   "official_icons": official_files}, f)
     print(f"Indexed {count} pages, {len(postings)} words", flush=True)
  
  
 if __name__ == "__main__":
     main(sys.argv[1], sys.argv[2], "--no-icons" not in sys.argv)
+ 
  

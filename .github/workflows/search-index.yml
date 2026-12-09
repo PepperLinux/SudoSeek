@@ -1,4 +1,4 @@
-name: Build search index 
+name: Build search index
  
 on:
   push:
@@ -17,15 +17,20 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      # Plain git, not actions/checkout: this repository uses SHA-256 object IDs.
+      - name: Download the repository
+        run: git clone --depth 1 --branch main "https://github.com/${GITHUB_REPOSITORY}.git" repo
       - name: Build the word index and fetch website logos
-        run: python3 build_index.py Index "$RUNNER_TEMP/search"
+        run: |
+          cd repo
+          python3 build_index.py Index "$RUNNER_TEMP/search"
       - name: Publish to the search-data branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          format=$(git -C repo rev-parse --show-object-format)
           cd "$RUNNER_TEMP/search"
-          git init -q -b search-data
+          git init -q --object-format="$format" -b search-data
           git config user.name "github-actions"
           git config user.email "github-actions@users.noreply.github.com"
           git add -A

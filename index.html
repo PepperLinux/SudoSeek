@@ -111,11 +111,6 @@
   .try a:hover{background-size:100% 1px}
   .try span{margin:0 8px;opacity:.35}
  
-  #results{width:min(94vw,720px);margin-top:30px;text-align:left;color:var(--soft);font-size:15px}
-  #results .r{margin-bottom:18px}
-  #results a{color:#fff;word-break:break-all}
-  #results p{font-size:14px}
- 
   .block{padding-top:150px}
   .statement{font-size:clamp(32px,5.6vw,72px);line-height:1.08;max-width:19em}
   .statement .lit{display:inline}
@@ -142,6 +137,12 @@
   .pill:hover{transform:translateY(-3px) scale(1.02)}
  
   footer{padding:110px 22px calc(40px + env(safe-area-inset-bottom,0px));text-align:center;color:var(--soft);font-size:14px}
+ 
+  #status{margin-top:22px;font-size:14px;color:var(--soft)}
+  #results{width:min(94vw,720px);text-align:left;display:flex;flex-direction:column;gap:12px;margin-top:14px}
+  .r{padding:18px 24px;border-radius:24px;background:rgba(20,20,23,.72);box-shadow:inset 0 1px 1px rgba(255,255,255,.35);overflow-wrap:anywhere}
+  .r a{font-weight:500}
+  .r p{margin-top:4px;font-size:14px;color:var(--soft)}
  
   @supports (animation-timeline:view()){
     .lit{opacity:.14;animation:lit linear both;animation-timeline:view();animation-range:entry 15% cover 42%}
@@ -208,7 +209,7 @@
       <h1 class="serif rise" style="--d:.25s">SudoSeek</h1>
       <p class="lead rise" style="--d:.4s">Search the web without limits.</p>
  
-      <form class="search rise" style="--d:.55s" role="search">
+      <form class="search rise" style="--d:.55s" role="search" action="#">
         <div class="bar glass">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <input type="search" name="q" placeholder="Search the web" aria-label="Search the web" autocomplete="off" autofocus required>
@@ -217,10 +218,11 @@
       </form>
  
       <p class="try rise" style="--d:.7s">Try
-        <a href="https://search.brave.com/search?q=how+do+black+holes+form">how black holes form</a><span>/</span><a href="https://search.brave.com/search?q=sourdough+starter+guide">a sourdough starter</a><span>/</span><a href="https://search.brave.com/search?q=learn+to+code+for+free">learning to code</a>
+        <a href="#q=how+do+black+holes+form">how black holes form</a><span>/</span><a href="#q=sourdough+starter+guide">a sourdough starter</a><span>/</span><a href="#q=learn+to+code+for+free">learning to code</a>
       </p>
  
-      <div id="results" aria-live="polite"></div>
+      <p id="status" role="status"></p>
+      <div id="results"></div>
     </section>
  
     <section id="about" class="block">
@@ -265,53 +267,93 @@
  
   <footer>SudoSeek: Search Without Limits</footer>
 </div>
- 
-<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
-<script>
+<script type="module">
+const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 const ENGINE = "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/web_build.py";
-const out = document.getElementById("results");
+ 
+// Python runs in background workers (one slice of the index each) so the page never freezes.
+const code = `
+import { loadPyodide } from "${PYODIDE}";
 const ready = (async () => {
   const py = await loadPyodide();
-  py.runPython(await (await fetch(ENGINE)).text());
+  const res = await fetch("${ENGINE}", { cache: "no-cache" });
+  if (!res.ok) throw new Error("web_build.py: HTTP " + res.status);
+  await py.runPythonAsync(await res.text());
+  await py.runPythonAsync("await init()");
   return py;
 })();
 ready.catch(() => {});
- 
-async function run(q) {
-  if (!q) return;
-  out.textContent = "Searching…";
+onmessage = async ({ data: { id, q, shard, shards } }) => {
   try {
     const py = await ready;
-    py.globals.set("q", q);
-    const hits = JSON.parse(await py.runPythonAsync("await search_web(q)"));
-    out.replaceChildren();
-    if (!hits.length) { out.textContent = "No results."; return; }
-    for (const h of hits) {
-      const d = document.createElement("div");
-      d.className = "r";
-      const a = document.createElement("a");
-      a.textContent = h.url;
-      if (/^https?:\/\//i.test(h.url)) { a.href = h.url; a.rel = "noopener noreferrer"; }
-      const p = document.createElement("p");
-      p.textContent = h.desc;
-      d.append(a, p);
-      out.append(d);
-    }
+    const send = json => postMessage({ id, shard, ...JSON.parse(json) });
+    await py.globals.get("web_search")(q, shard, shards, send);
   } catch (e) {
-    out.textContent = "Search failed: " + e.message;
+    postMessage({ id, error: String(e) });
   }
+};`;
+ 
+const $ = s => document.querySelector(s);
+const input = $(".search input"), status = $("#status"), out = $("#results");
+const shards = (navigator.deviceMemory ?? 4) < 4 ? 2 : Math.min(4, navigator.hardwareConcurrency || 2);
+const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+const fail = why => status.textContent = "Search could not run. Reload the page to try again. (" + why + ")";
+let id = 0, parts = [], broken = "";
+ 
+const workers = Array.from({ length: shards }, () => {
+  const w = new Worker(url, { type: "module" });
+  w.onerror = () => fail(broken = "the Python runtime did not load");
+  w.onmessage = ({ data }) => {
+    if (data.id !== id) return;
+    if (data.error) return fail(data.error);
+    parts[data.shard] = data;
+    render();
+  };
+  return w;
+});
+ 
+function render() {
+  const got = Object.values(parts);
+  const sum = key => got.reduce((n, p) => n + p[key], 0);
+  const done = sum("done"), failed = sum("failed");
+  const finished = got.length === shards && got.every(p => p.done === p.total);
+  const hits = got.flatMap(p => p.hits).sort((a, b) => b.score - a.score).slice(0, 15);
+ 
+  status.textContent = (finished ? (hits.length ? "Done" : "No results") : "Searching…") +
+    ` · ${done - failed} index parts searched` + (failed ? ` · ${failed} failed to download` : "");
+  out.replaceChildren(...hits.map(h => {
+    const box = document.createElement("div"), a = document.createElement("a"), p = document.createElement("p");
+    box.className = "r";
+    a.textContent = h.url;
+    if (/^https?:\/\//i.test(h.url)) { a.href = h.url; a.rel = "noopener noreferrer"; }
+    p.textContent = h.desc;
+    box.append(a, p);
+    return box;
+  }));
 }
  
-document.querySelector("form.search").addEventListener("submit", e => {
+function run(q) {
+  if (broken) return fail(broken);
+  id++;
+  parts = [];
+  out.replaceChildren();
+  status.textContent = "Searching… (the first search downloads the index, so it takes longest)";
+  workers.forEach((w, shard) => w.postMessage({ id, q, shard, shards }));
+}
+ 
+// The query lives after "#", which browsers never send to the web server.
+function fromAddress() {
+  if (!location.hash.startsWith("#q=")) return;
+  const q = new URLSearchParams(location.hash.slice(1)).get("q")?.trim();
+  if (q) { input.value = q; run(q); }
+}
+$("form.search").addEventListener("submit", e => {
   e.preventDefault();
-  run(e.target.q.value.trim());
+  const next = "#" + new URLSearchParams({ q: input.value.trim() });
+  if (location.hash === next) fromAddress(); else location.hash = next;
 });
-document.querySelectorAll(".try a").forEach(a => a.addEventListener("click", e => {
-  e.preventDefault();
-  const q = new URL(a.href).searchParams.get("q");
-  document.querySelector("input[name=q]").value = q;
-  run(q);
-}));
+addEventListener("hashchange", fromAddress);
+fromAddress();
 </script>
 </body>
 </html>

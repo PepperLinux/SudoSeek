@@ -1,0 +1,34 @@
+name: Build search index
+ 
+on:
+  push:
+    branches: [main]
+    paths: ["Index/**", "build_index.py", "web_build.py", ".github/workflows/search-index.yml"]
+  workflow_dispatch:
+ 
+permissions:
+  contents: write
+ 
+concurrency:
+  group: search-index
+  cancel-in-progress: true
+ 
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the word index and fetch website logos
+        run: python3 build_index.py Index "$RUNNER_TEMP/search"
+      - name: Publish to the search-data branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/search"
+          git init -q -b search-data
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "Search index"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" search-data
+ 

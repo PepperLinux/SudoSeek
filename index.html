@@ -142,7 +142,11 @@
   #results{width:min(94vw,720px);text-align:left;display:flex;flex-direction:column;gap:12px;margin-top:14px}
   .r{padding:18px 24px;border-radius:24px;background:rgba(20,20,23,.72);box-shadow:inset 0 1px 1px rgba(255,255,255,.35);overflow-wrap:anywhere}
   .r a{font-weight:500}
-  .r p{margin-top:4px;font-size:14px;color:var(--soft)}
+  .r p{margin-top:8px;font-size:14px;color:var(--soft)}
+  .head{display:flex;align-items:center;gap:12px}
+  .head div{min-width:0}
+  .head small{display:block;font-size:12px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ico{flex:none;width:32px;height:32px;border-radius:8px;object-fit:contain;padding:4px;background:#fff;color:#0b0b0c;font-weight:600;display:grid;place-items:center;line-height:1}
  
   @supports (animation-timeline:view()){
     .lit{opacity:.14;animation:lit linear both;animation-timeline:view();animation-range:entry 15% cover 42%}
@@ -271,7 +275,7 @@
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 const ENGINE = "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/web_build.py";
  
-// Python runs in background workers (one slice of the index each) so the page never freezes.
+// Python runs in a background worker so the page never freezes.
 const code = `
 import { loadPyodide } from "${PYODIDE}";
 const ready = (async () => {
@@ -283,62 +287,57 @@ const ready = (async () => {
   return py;
 })();
 ready.catch(() => {});
-onmessage = async ({ data: { id, q, shard, shards } }) => {
+onmessage = async ({ data: { id, q } }) => {
   try {
     const py = await ready;
-    const send = json => postMessage({ id, shard, ...JSON.parse(json) });
-    await py.globals.get("web_search")(q, shard, shards, send);
+    postMessage({ id, ...JSON.parse(await py.globals.get("web_search")(q)) });
   } catch (e) {
-    postMessage({ id, error: String(e) });
+    postMessage({ id, error: String(e).trim().split("\\n").pop() });
   }
 };`;
  
 const $ = s => document.querySelector(s);
+const el = (tag, props) => Object.assign(document.createElement(tag), props);
 const input = $(".search input"), status = $("#status"), out = $("#results");
-const shards = (navigator.deviceMemory ?? 4) < 4 ? 2 : Math.min(4, navigator.hardwareConcurrency || 2);
-const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
 const fail = why => status.textContent = "Search could not run. Reload the page to try again. (" + why + ")";
-let id = 0, parts = [], broken = "";
+let id = 0, broken = "";
  
-const workers = Array.from({ length: shards }, () => {
-  const w = new Worker(url, { type: "module" });
-  w.onerror = () => fail(broken = "the Python runtime did not load");
-  w.onmessage = ({ data }) => {
-    if (data.id !== id) return;
-    if (data.error) return fail(data.error);
-    parts[data.shard] = data;
-    render();
-  };
-  return w;
-});
+const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })), { type: "module" });
+worker.onerror = () => fail(broken = "the Python runtime did not load");
+worker.onmessage = ({ data }) => {
+  if (data.id !== id) return;
+  if (data.error) return fail(data.error);
+  const kb = Math.ceil(data.bytes / 1024);
+  status.textContent = (data.results.length ? `${data.results.length} results` : "No results") +
+    ` · ${data.seconds.toFixed(1)} s · ` + (kb ? `${kb} KB downloaded` : "nothing new downloaded");
+  out.replaceChildren(...data.results.map(card));
+  if (data.results.length) $("form.search").scrollIntoView();  // keeps the search bar on screen
+};
  
-function render() {
-  const got = Object.values(parts);
-  const sum = key => got.reduce((n, p) => n + p[key], 0);
-  const done = sum("done"), failed = sum("failed");
-  const finished = got.length === shards && got.every(p => p.done === p.total);
-  const hits = got.flatMap(p => p.hits).sort((a, b) => b.score - a.score).slice(0, 15);
+// The site's logo, or its first letter when it has none.
+function logo(h) {
+  const letter = el("span", { className: "ico", textContent: h.host.replace(/^www\./, "")[0]?.toUpperCase() ?? "?" });
+  if (!h.icon.startsWith("data:image/")) return letter;
+  const img = el("img", { className: "ico", src: h.icon, alt: "" });
+  img.onerror = () => img.replaceWith(letter);
+  return img;
+}
  
-  status.textContent = (finished ? (hits.length ? "Done" : "No results") : "Searching…") +
-    ` · ${done - failed} index parts searched` + (failed ? ` · ${failed} failed to download` : "");
-  out.replaceChildren(...hits.map(h => {
-    const box = document.createElement("div"), a = document.createElement("a"), p = document.createElement("p");
-    box.className = "r";
-    a.textContent = h.url;
-    if (/^https?:\/\//i.test(h.url)) { a.href = h.url; a.rel = "noopener noreferrer"; }
-    p.textContent = h.desc;
-    box.append(a, p);
-    return box;
-  }));
+function card(h) {
+  const box = el("div", { className: "r" }), head = el("div", { className: "head" }), names = el("div");
+  const a = el("a", { textContent: h.title });
+  if (/^https?:\/\//i.test(h.url)) { a.href = h.url; a.rel = "noopener noreferrer"; }
+  names.append(a, el("small", { textContent: h.url }));
+  head.append(logo(h), names);
+  box.append(head, el("p", { textContent: h.desc }));
+  return box;
 }
  
 function run(q) {
   if (broken) return fail(broken);
-  id++;
-  parts = [];
   out.replaceChildren();
-  status.textContent = "Searching… (the first search downloads the index, so it takes longest)";
-  workers.forEach((w, shard) => w.postMessage({ id, q, shard, shards }));
+  status.textContent = "Searching…";
+  worker.postMessage({ id: ++id, q });
 }
  
 // The query lives after "#", which browsers never send to the web server.

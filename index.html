@@ -23,7 +23,7 @@
   body{font-family:var(--sans);color:#fff;line-height:1.6;min-height:100vh;background:#0b0b0c;-webkit-font-smoothing:antialiased;overflow-x:hidden}
   a{color:inherit}
   :focus-visible{outline:2px solid #fff;outline-offset:4px;border-radius:16px}
- 
+
   .sky{position:fixed;inset:0;z-index:0;overflow:hidden;pointer-events:none;
     background:linear-gradient(180deg,#1c1c1f 0%,#111113 45%,#09090a 100%)}
   .blob{position:absolute;border-radius:50%;filter:blur(70px);will-change:transform}
@@ -33,7 +33,7 @@
   .blob.k1{width:44vmax;height:44vmax;left:8vmax;top:26vmax;background:#000;opacity:.85;animation:driftB 46s ease-in-out infinite alternate-reverse}
   .blob.k2{width:34vmax;height:34vmax;right:2vmax;bottom:4vmax;background:#000;opacity:.8;animation:driftA 52s ease-in-out infinite alternate-reverse}
   .blob.w2{width:26vmax;height:26vmax;left:44vmax;top:30vmax;background:#e8e8ec;opacity:.22;animation:driftC 58s ease-in-out infinite alternate}
- 
+
   .lens{position:absolute;border-radius:50%;
     background:linear-gradient(145deg,rgba(255,255,255,.26),rgba(255,255,255,.02) 50%,rgba(255,255,255,.12));
     -webkit-backdrop-filter:blur(14px) saturate(1.5) brightness(1.1);
@@ -43,17 +43,17 @@
   .lens.a{width:34vmin;height:34vmin;left:9vw;top:58vh;animation:floatA 26s ease-in-out infinite alternate}
   .lens.b{width:24vmin;height:24vmin;right:11vw;top:16vh;animation:floatB 32s ease-in-out infinite alternate}
   .lens.c{width:16vmin;height:16vmin;left:62vw;top:70vh;animation:floatA 22s ease-in-out infinite alternate-reverse}
- 
+
   .sky::after{content:"";position:absolute;inset:-50%;background:var(--grain);opacity:.16;mix-blend-mode:overlay;animation:grain 1.1s steps(6) infinite}
   .vig{position:absolute;inset:0;background:radial-gradient(85% 70% at 50% 42%,transparent 35%,rgba(0,0,0,.6) 100%)}
- 
+
   @keyframes driftA{0%{transform:translate(0,0) scale(1)}100%{transform:translate(16vmax,12vmax) scale(1.18)}}
   @keyframes driftB{0%{transform:translate(0,0) scale(1.1)}100%{transform:translate(-18vmax,10vmax) scale(.9)}}
   @keyframes driftC{0%{transform:translate(0,0) scale(1)}100%{transform:translate(-14vmax,-12vmax) scale(1.25)}}
   @keyframes floatA{0%{transform:translate(0,0) rotate(0)}100%{transform:translate(7vw,-9vh) rotate(25deg)}}
   @keyframes floatB{0%{transform:translate(0,0) rotate(0)}100%{transform:translate(-8vw,11vh) rotate(-20deg)}}
   @keyframes grain{0%{transform:translate(0,0)}20%{transform:translate(-4%,3%)}40%{transform:translate(3%,-5%)}60%{transform:translate(-5%,-2%)}80%{transform:translate(4%,4%)}100%{transform:translate(0,0)}}
- 
+
   .glass{position:relative;isolation:isolate;color:#fff;
     background:linear-gradient(135deg,rgba(255,255,255,.2),rgba(255,255,255,.03) 48%,rgba(255,255,255,.09));
     -webkit-backdrop-filter:blur(24px) saturate(1.4) brightness(1.08);
@@ -70,28 +70,28 @@
   .glass::before,.glass::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none}
   .glass::before{z-index:-1;background:radial-gradient(120% 80% at 14% -10%,rgba(255,255,255,.4),transparent 55%);mix-blend-mode:overlay}
   .glass::after{background:var(--grain);opacity:.14;mix-blend-mode:overlay}
- 
+
   .page{position:relative;z-index:1}
   section{padding:0 22px}
   .wrap{width:min(1040px,100%);margin:0 auto}
   .serif{font-family:var(--serif);font-weight:400;letter-spacing:-.02em}
- 
+
   header{position:sticky;top:0;z-index:10;display:flex;justify-content:center;padding:calc(16px + env(safe-area-inset-top,0px)) 16px 0}
   .nav{display:flex;align-items:center;gap:2px;padding:7px 8px;border-radius:999px;max-width:100%}
   .nav a{padding:10px 20px;border-radius:999px;font-size:15px;font-weight:500;text-decoration:none;white-space:nowrap;transition:background .35s var(--ease)}
   .nav a:hover{background:rgba(255,255,255,.14)}
   .nav .brand{display:flex;align-items:center;gap:10px;padding:6px 20px 6px 8px;font-family:var(--serif);font-size:24px;letter-spacing:-.01em}
   .nav .brand img{width:30px;height:30px;object-fit:contain;filter:grayscale(1) contrast(1.1)}
- 
+
   .hero{min-height:calc(100vh - 76px);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding-bottom:72px}
   .logo{height:clamp(84px,13vh,128px);width:auto;filter:grayscale(1) contrast(1.1) drop-shadow(0 18px 30px rgba(0,0,0,.6));animation:bob 9s ease-in-out infinite}
   .hero h1{font-size:clamp(68px,14vw,190px);line-height:.92;margin:10px 0 6px;text-shadow:0 10px 60px rgba(0,0,0,.5)}
   .lead{font-size:clamp(17px,2.2vw,21px);color:var(--soft);margin-bottom:40px}
- 
+
   .rise{animation:rise 1.5s var(--ease) both;animation-delay:var(--d,0s)}
   @keyframes rise{from{opacity:0;transform:translateY(28px) scale(.98);filter:blur(16px)}to{opacity:1;transform:none;filter:blur(0)}}
   @keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
- 
+
   form.search{width:min(94vw,720px)}
   .bar{display:flex;align-items:center;gap:14px;height:76px;padding:0 10px 0 30px;border-radius:999px;transition:transform .6s var(--ease),box-shadow .6s var(--ease)}
   .bar:focus-within{transform:scale(1.025);
@@ -105,22 +105,22 @@
     box-shadow:inset 0 1px 1px #fff,0 8px 22px rgba(0,0,0,.4);transition:transform .35s var(--ease),box-shadow .35s var(--ease)}
   .go:hover{transform:translateY(-1px);box-shadow:inset 0 1px 1px #fff,0 12px 28px rgba(0,0,0,.5)}
   .go:active{transform:scale(.96)}
- 
+
   .try{margin-top:30px;font-size:15px;color:var(--soft);max-width:640px}
   .try a{color:#fff;text-decoration:none;background:linear-gradient(currentColor,currentColor) 0 100%/0 1px no-repeat;transition:background-size .5s var(--ease);padding-bottom:2px}
   .try a:hover{background-size:100% 1px}
   .try span{margin:0 8px;opacity:.35}
- 
+
   .block{padding-top:150px}
   .statement{font-size:clamp(32px,5.6vw,72px);line-height:1.08;max-width:19em}
   .statement .lit{display:inline}
- 
+
   .slab{margin-top:90px;border-radius:44px;display:grid;grid-template-columns:repeat(3,1fr)}
   .slab div{padding:46px 40px}
   .slab div + div{border-left:1px solid rgba(255,255,255,.14)}
   .slab h3{font-family:var(--serif);font-weight:400;font-size:32px;letter-spacing:-.01em;margin-bottom:10px}
   .slab p{color:var(--soft);font-size:16px}
- 
+
   .qhead{font-size:clamp(40px,6vw,76px);line-height:1;margin-bottom:46px}
   .faq{display:flex;flex-direction:column;gap:14px;max-width:780px}
   details{border-radius:30px;overflow:hidden}
@@ -129,15 +129,15 @@
   summary::after{content:"+";font-size:30px;font-weight:300;line-height:1;transition:transform .5s var(--ease)}
   details[open] summary::after{transform:rotate(135deg)}
   details p{padding:0 32px 28px;color:var(--soft);font-size:16px;max-width:60ch}
- 
+
   .close{text-align:center;padding-bottom:30px}
   .close h2{font-size:clamp(56px,11vw,150px);line-height:.95;margin-bottom:40px}
   .btns{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
   .pill{display:inline-block;padding:17px 34px;border-radius:999px;font-weight:500;text-decoration:none;transition:transform .5s var(--ease)}
   .pill:hover{transform:translateY(-3px) scale(1.02)}
- 
+
   footer{padding:110px 22px calc(40px + env(safe-area-inset-bottom,0px));text-align:center;color:var(--soft);font-size:14px}
- 
+
   #status{margin-top:22px;font-size:14px;color:var(--soft)}
   #results{width:min(94vw,720px);text-align:left;display:flex;flex-direction:column;gap:12px;margin-top:14px}
   .r{padding:18px 24px;border-radius:24px;background:rgba(20,20,23,.72);box-shadow:inset 0 1px 1px rgba(255,255,255,.35);overflow-wrap:anywhere}
@@ -147,14 +147,23 @@
   .head div{min-width:0}
   .head small{display:block;font-size:12px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ico{flex:none;width:32px;height:32px;border-radius:8px;object-fit:contain;padding:4px;background:#fff;color:#0b0b0c;font-weight:600;display:grid;place-items:center;line-height:1}
- 
+
+  #rootask{margin-top:22px;padding:16px 22px;border-radius:24px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:center;background:rgba(20,20,23,.85);box-shadow:inset 0 1px 1px rgba(255,255,255,.35)}
+  #rootask[hidden]{display:none}
+  #rootask button{font:inherit;font-weight:600;font-size:15px;cursor:pointer;border:0;border-radius:999px;padding:9px 24px;background:#fff;color:#0b0b0c}
+  #rootask button + button{background:rgba(255,255,255,.14);color:#fff}
+  .community{border-radius:44px;padding:56px 28px;text-align:center}
+  .community img{width:88px;height:88px;object-fit:contain;border-radius:22px;padding:12px;background:#6a6a70;margin:0 auto 20px;display:block}
+  .community h2{font-size:clamp(40px,6vw,68px);line-height:1;margin-bottom:30px}
+  .community p{margin-top:26px;color:var(--soft)}
+
   @supports (animation-timeline:view()){
     .lit{opacity:.14;animation:lit linear both;animation-timeline:view();animation-range:entry 15% cover 42%}
     .reveal{animation:reveal linear both;animation-timeline:view();animation-range:entry 0% entry 80%}
   }
   @keyframes lit{to{opacity:1}}
   @keyframes reveal{from{opacity:0;transform:translateY(60px) scale(.97);filter:blur(14px)}to{opacity:1;transform:none;filter:blur(0)}}
- 
+
   @media (max-width:760px){
     .slab{grid-template-columns:1fr}
     .slab div + div{border-left:0;border-top:1px solid rgba(255,255,255,.14)}
@@ -168,7 +177,7 @@
     summary{padding:22px 24px}
     details p{padding:0 24px 24px}
   }
-  @media (max-width:430px){.nav .brand span{display:none}}
+  @media (max-width:430px){.nav .brand span{display:none}.nav a{padding:10px 9px;font-size:14px}.nav .brand{padding:6px 6px 6px 4px}}
   @media (prefers-reduced-motion:reduce){
     html{scroll-behavior:auto}
     .sky *,.sky::after,.logo,.rise,.reveal{animation:none!important}
@@ -179,7 +188,7 @@
 </style>
 </head>
 <body>
- 
+
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <filter id="bend" x="0%" y="0%" width="100%" height="100%" color-interpolation-filters="sRGB">
@@ -189,30 +198,31 @@
     </filter>
   </defs>
 </svg>
- 
+
 <div class="sky" aria-hidden="true">
   <div class="blob g1"></div><div class="blob w1"></div><div class="blob g2"></div>
   <div class="blob k1"></div><div class="blob k2"></div><div class="blob w2"></div>
   <div class="lens a"></div><div class="lens b"></div><div class="lens c"></div>
   <div class="vig"></div>
 </div>
- 
+
 <div class="page">
   <header>
     <nav class="nav glass rise" aria-label="Main">
       <a class="brand" href="#top"><img src="https://github.com/PepperLinux/SudoSeek/blob/main/logo.png?raw=true" alt=""><span>SudoSeek</span></a>
       <a href="#about">About</a>
       <a href="#faq">Questions</a>
+      <a href="#community">Join</a>
       <a href="https://github.com/pepperlinux/SudoSeek/">GitHub</a>
     </nav>
   </header>
- 
+
   <main>
     <section id="top" class="hero">
       <img class="logo rise" style="--d:.1s" src="https://github.com/PepperLinux/SudoSeek/blob/main/logo.png?raw=true" alt="SudoSeek logo">
       <h1 class="serif rise" style="--d:.25s">SudoSeek</h1>
       <p class="lead rise" style="--d:.4s">Search the web without limits.</p>
- 
+
       <form class="search rise" style="--d:.55s" role="search" action="#">
         <div class="bar glass">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -220,15 +230,21 @@
           <button class="go" type="submit">Search</button>
         </div>
       </form>
- 
+
       <p class="try rise" style="--d:.7s">Try
         <a href="#q=how+do+black+holes+form">how black holes form</a><span>/</span><a href="#q=sourdough+starter+guide">a sourdough starter</a><span>/</span><a href="#q=learn+to+code+for+free">learning to code</a>
       </p>
- 
+
+      <div id="rootask" role="group" aria-label="Root server" hidden>
+        <span>Are you looking for our Root server?</span>
+        <button type="button" id="rootyes">Yes</button>
+        <button type="button" id="rootno">No</button>
+      </div>
+
       <p id="status" role="status"></p>
       <div id="results"></div>
     </section>
- 
+
     <section id="about" class="block">
       <div class="wrap">
         <p class="statement serif">
@@ -237,7 +253,7 @@
           <span class="lit">then hands you the pages.</span>
           <span class="lit">No feed, no tabs, no profile following you around.</span>
         </p>
- 
+
         <div class="slab glass reveal">
           <div><h3>Only the web</h3><p>Web pages and nothing else. No images, videos or news getting in the way.</p></div>
           <div><h3>No profile</h3><p>No account and no search history. Your questions stay yours.</p></div>
@@ -245,7 +261,7 @@
         </div>
       </div>
     </section>
- 
+
     <section id="faq" class="block">
       <div class="wrap">
         <h2 class="qhead serif">Questions</h2>
@@ -257,7 +273,18 @@
         </div>
       </div>
     </section>
- 
+
+    <section id="community" class="block">
+      <div class="wrap">
+        <div class="community glass reveal">
+          <img src="https://cdn.jsdelivr.net/gh/homarr-labs/dashboard-icons/png/root-app.png" alt="Root logo" referrerpolicy="no-referrer" onerror="this.remove()">
+          <h2 class="serif">Join our community</h2>
+          <a class="pill glass" href="https://rootapp.gg/ADLCvxU1jgqUVyt2p5fn-w" rel="noopener noreferrer">Join our Root server</a>
+          <p>Haven't joined Root yet? <a href="https://rootapp.com" rel="noopener noreferrer">Get it at rootapp.com</a></p>
+        </div>
+      </div>
+    </section>
+
     <section class="block close">
       <div class="wrap">
         <h2 class="serif lit">Seek further.</h2>
@@ -268,14 +295,13 @@
       </div>
     </section>
   </main>
- 
+
   <footer>SudoSeek: Search Without Limits</footer>
 </div>
 <script type="module">
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 const ENGINE = "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/web_build.py";
- 
-// Python runs in a background worker so the page never freezes.
+
 const code = `
 import { loadPyodide } from "${PYODIDE}";
 const ready = (async () => {
@@ -295,13 +321,13 @@ onmessage = async ({ data: { id, q } }) => {
     postMessage({ id, error: String(e).trim().split("\\n").pop() });
   }
 };`;
- 
+
 const $ = s => document.querySelector(s);
 const el = (tag, props) => Object.assign(document.createElement(tag), props);
 const input = $(".search input"), status = $("#status"), out = $("#results");
 const fail = why => status.textContent = "Search could not run. Reload the page to try again. (" + why + ")";
-let id = 0, broken = "";
- 
+let id = 0, broken = "", stay = false; 
+
 const worker = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })), { type: "module" });
 worker.onerror = () => fail(broken = "the Python runtime did not load");
 worker.onmessage = ({ data }) => {
@@ -311,10 +337,10 @@ worker.onmessage = ({ data }) => {
   status.textContent = (data.results.length ? `${data.results.length} results` : "No results") +
     ` · ${data.seconds.toFixed(1)} s · ` + (kb ? `${kb} KB downloaded` : "nothing new downloaded");
   out.replaceChildren(...data.results.map(card));
-  if (data.results.length) $("form.search").scrollIntoView();  // keeps the search bar on screen
+  if (data.results.length && !stay) $("form.search").scrollIntoView();  
 };
- 
-// The site's logo, or its first letter when it has none.
+
+
 function logo(h) {
   const letter = el("span", { className: "ico", textContent: h.host.replace(/^www\./, "")[0]?.toUpperCase() ?? "?" });
   if (!h.icon.startsWith("data:image/")) return letter;
@@ -322,7 +348,7 @@ function logo(h) {
   img.onerror = () => img.replaceWith(letter);
   return img;
 }
- 
+
 function card(h) {
   const box = el("div", { className: "r" }), head = el("div", { className: "head" }), names = el("div");
   const a = el("a", { textContent: h.title });
@@ -332,15 +358,27 @@ function card(h) {
   box.append(head, el("p", { textContent: h.desc }));
   return box;
 }
- 
+
+
+const ask = $("#rootask");
+$("#rootno").onclick = () => ask.hidden = true;
+$("#rootyes").onclick = () => {
+  ask.hidden = true;
+  stay = true;
+  $("#community").scrollIntoView();
+};
+
 function run(q) {
+  stay = false;
+  ask.hidden = !/^root(\s*(server|app|messenger))?$/i.test(q);
+  if (!ask.hidden) $("form.search").scrollIntoView();
   if (broken) return fail(broken);
   out.replaceChildren();
   status.textContent = "Searching…";
   worker.postMessage({ id: ++id, q });
 }
- 
-// The query lives after "#", which browsers never send to the web server.
+
+
 function fromAddress() {
   if (!location.hash.startsWith("#q=")) return;
   const q = new URLSearchParams(location.hash.slice(1)).get("q")?.trim();
@@ -356,4 +394,3 @@ fromAddress();
 </script>
 </body>
 </html>
- 

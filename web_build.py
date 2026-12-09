@@ -2,16 +2,217 @@
 # 2026
 # Version: v0.2 Beta (web build)
 #
-# Browser version of build.py. It runs inside Pyodide (loaded by index.html),
-# so it is pure Python: no C compiler, no ctypes, no threads, no input().
-# The C Aho-Corasick scorer is replaced by str.find() scanning, which runs at
-# C speed inside Python and gives the same scores as build.py.
+# build.py running inside the browser (Pyodide). index.html loads this file from
+# raw.githubusercontent.com. Visitors install nothing.
+#
+# The C engine below is unchanged. A browser has no C compiler, so it is compiled
+# ahead of time to WebAssembly (WASM_B64 at the bottom of this file).
+# Only if you EDIT the C code, rebuild once with clang + lld:
+#     python3 web_build.py
  
 import asyncio
+import base64
+import hashlib
 import json
+import os
+import subprocess
+import sys
+import tempfile
  
-MAX_PATS = 64
+C_SRC = r"""
+#include <ctype.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+ 
+#define MAX_PATS 64
+#define MAX_STATES 1026
+#define ALPHA 256
+ 
+typedef struct {
+    int next[MAX_STATES][ALPHA];
+    int fail[MAX_STATES];
+    uint32_t out_mask[MAX_STATES];
+    uint32_t weights[MAX_PATS];
+    int states;
+    int npats;
+} AC;
+ 
+static AC *g_ac = NULL;
+ 
+void ac_reset(void) {
+    if (!g_ac) g_ac = (AC *)calloc(1, sizeof(AC));
+    memset(g_ac, 0, sizeof(AC));
+    g_ac->states = 1;
+}
+ 
+int ac_add(const char *pat, uint32_t weight) {
+    if (!g_ac || !pat || !*pat || g_ac->npats >= MAX_PATS) return 0;
+    int pid = g_ac->npats++;
+    g_ac->weights[pid] = weight;
+    int s = 0;
+    for (const char *p = pat; *p; ++p) {
+        uint8_t c = (uint8_t)tolower((unsigned char)*p);
+        if (g_ac->next[s][c] == 0) {
+            if (g_ac->states >= MAX_STATES) return 0;
+            g_ac->next[s][c] = g_ac->states++;
+        }
+        s = g_ac->next[s][c];
+    }
+    g_ac->out_mask[s] |= (1u << pid);
+    return 1;
+}
+ 
+void ac_compile(void) {
+    if (!g_ac) return;
+    int *q = (int *)malloc((size_t)(g_ac->states + 2) * sizeof(int));
+    int h = 0, t = 0;
+    for (int c = 0; c < ALPHA; ++c) {
+        int s = g_ac->next[0][c];
+        if (s) {
+            g_ac->fail[s] = 0;
+            q[t++] = s;
+        }
+    }
+    while (h < t) {
+        int u = q[h++];
+        int f = g_ac->fail[u];
+        g_ac->out_mask[u] |= g_ac->out_mask[f];
+        for (int c = 0; c < ALPHA; ++c) {
+            int v = g_ac->next[u][c];
+            if (v) {
+                g_ac->fail[v] = g_ac->next[f][c];
+                q[t++] = v;
+            } else {
+                g_ac->next[u][c] = g_ac->next[f][c];
+            }
+        }
+    }
+    free(q);
+}
+ 
+static uint32_t score_slice(const uint8_t *buf, size_t len) {
+    if (!g_ac || !buf || len == 0) return 0;
+    int s = 0;
+    uint32_t seen = 0;
+    uint32_t total = 0;
+    for (size_t i = 0; i < len; ++i) {
+        uint8_t c = (uint8_t)tolower(buf[i]);
+        s = g_ac->next[s][c];
+        uint32_t m = g_ac->out_mask[s];
+        if (m) {
+            seen |= m;
+            while (m) {
+                uint32_t lsb = m & (0u - m);
+                int pid = __builtin_ctz(lsb);
+                total += g_ac->weights[pid];
+                m ^= lsb;
+            }
+        }
+    }
+    return total + (uint32_t)__builtin_popcount(seen) * 20u;
+}
+ 
+uint32_t ac_score_buf(const uint8_t *buf, size_t len) {
+    return score_slice(buf, len);
+}
+ 
+int ac_find_hit_lines(const uint8_t *buf, size_t len, int32_t *starts, int32_t *ends, uint32_t *scores, int max_hits) {
+    if (!g_ac || !buf || len == 0 || max_hits <= 0) return 0;
+    if (score_slice(buf, len) == 0) return 0;
+    int count = 0;
+    const uint8_t *p = buf;
+    const uint8_t *end = buf + len;
+    while (p < end && count < max_hits) {
+        const uint8_t *nl = (const uint8_t *)memchr(p, '\n', (size_t)(end - p));
+        const uint8_t *le = nl ? nl : end;
+        while (le > p && (le[-1] == '\r' || le[-1] == ' ' || le[-1] == '\t')) --le;
+        size_t llen = (size_t)(le - p);
+        if (llen > 0) {
+            uint32_t sc = score_slice(p, llen);
+            if (sc > 0) {
+                starts[count] = (int32_t)(p - buf);
+                ends[count] = (int32_t)(le - buf);
+                scores[count] = sc;
+                count++;
+            }
+        }
+        p = nl ? (nl + 1) : end;
+    }
+    return count;
+}
+"""
+ 
+# The few libc functions the engine uses (WebAssembly has no libc of its own).
+SHIM_SRC = r"""
+#include <stddef.h>
+#include <stdint.h>
+extern unsigned char __heap_base;
+static uintptr_t top, last;
+static void reserve(uintptr_t end) {
+    uintptr_t have = __builtin_wasm_memory_size(0) * 65536u;
+    if (end > have && __builtin_wasm_memory_grow(0, (end - have + 65535u) / 65536u) == (size_t)-1) __builtin_trap();
+}
+void *malloc(size_t n) {
+    if (!top) top = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
+    last = top;
+    top += (n + 15u) & ~(size_t)15u;
+    reserve(top);
+    return (void *)last;
+}
+void free(void *p) { if ((uintptr_t)p == last) top = last; }
+void *memset(void *d, int c, size_t n) { unsigned char *p = d; while (n--) *p++ = (unsigned char)c; return d; }
+void *calloc(size_t a, size_t b) { void *p = malloc(a * b); memset(p, 0, a * b); return p; }
+void *memchr(const void *s, int c, size_t n) {
+    const unsigned char *p = s;
+    for (; n; --n, ++p) if (*p == (unsigned char)c) return (void *)p;
+    return 0;
+}
+int tolower(int c) { return (c >= 'A' && c <= 'Z') ? c + 32 : c; }
+/* Scratch space above the heap for the data JavaScript hands to the engine. */
+void *wb_scratch(size_t n) {
+    if (!top) top = ((uintptr_t)&__heap_base + 15u) & ~(uintptr_t)15u;
+    reserve(top + n);
+    return (void *)top;
+}
+"""
+SHIM_HEADERS = {'ctype.h': 'int tolower(int c);\n', 'stdlib.h': '#include <stddef.h>\nvoid *malloc(size_t n);\nvoid *calloc(size_t a, size_t b);\nvoid free(void *p);\n', 'string.h': '#include <stddef.h>\nvoid *memset(void *d, int c, size_t n);\nvoid *memchr(const void *s, int c, size_t n);\n'}
+ 
 MAX_HITS = 256
+IN_FLIGHT = 3  # index parts each worker downloads at once (limits memory use)
+ 
+BANNER = (
+    "             ############################      \n"
+    "          ##################################   \n"
+    "         ####################################  \n"
+    "        ###################################### \n"
+    "       ########################################\n"
+    "       ########################################\n"
+    "       ########################################\n"
+    "       ########################################\n"
+    "       #########################      #########\n"
+    "       #####  ################  ######  #######\n"
+    "       #######  #############  #  #####  ######\n"
+    "       #########  ###########  ########  ######\n"
+    "       ###########  #########  ########  ######\n"
+    "       #########  ############  ######  #######\n"
+    "       #######  ################       ########\n"
+    "       #####  ########      ###########  ######\n"
+    "       ################################  #### \n"
+    "         ################################  ##  \n"
+    "          ##################################   \n"
+    "             ############################      \n"
+    "\n"
+    " ======================================================\n"
+    " ####             ##         ####                ##\n"
+    "##  ##            ##        ##  ##               ##\n"
+    "##     ##  ##  #####  ####  ##      ####   ####  ##  ##\n"
+    " ####  ##  ## ##  ## ##  ##  ####  ##  ## ##  ## ## ##\n"
+    "    ## ##  ## ##  ## ##  ##     ## ###### ###### ####\n"
+    "##  ## ##  ## ##  ## ##  ## ##  ## ##     ##     ## ##\n"
+    " ####   ####   #####  ####   ####   ####   ####  ##  ##\n"
+    " ======================================================\n"
+)
  
 URLS: list[str] = [
     "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-000.jsonl",
@@ -55,80 +256,85 @@ URLS: list[str] = [
 ]
  
  
-def build_patterns(query: str) -> list[tuple[str, int]]:
-    pats: list[tuple[str, int]] = []
+class WasmLib:
+    """Same functions build.py gets from ctypes, backed by WebAssembly."""
+ 
+    def __init__(self, exports):
+        self.x = exports
+ 
+    def _view(self, kind, ptr, length):
+        # Always re-read memory.buffer: it is replaced whenever memory grows.
+        return kind.new(self.x.memory.buffer, ptr, length)
+ 
+    def ac_reset(self):
+        self.x.ac_reset()
+ 
+    def ac_add(self, pat: bytes, weight: int) -> int:
+        from js import Uint8Array
+        from pyodide.ffi import to_js
+ 
+        data = pat + b"\0"
+        ptr = self.x.wb_scratch(len(data))
+        self._view(Uint8Array, ptr, len(data)).set(to_js(data))
+        return self.x.ac_add(ptr, weight)
+ 
+    def ac_compile(self):
+        self.x.ac_compile()
+ 
+    def ac_find_hit_lines(self, js_bytes, max_hits: int):
+        """Scan a JavaScript Uint8Array. Returns [(score, start, end)] and the buffer address."""
+        from js import Int32Array, Uint32Array, Uint8Array
+ 
+        length = js_bytes.length
+        buf_at = (length + 3) & ~3
+        base = self.x.wb_scratch(buf_at + max_hits * 12)
+        self._view(Uint8Array, base, length).set(js_bytes)
+        starts_p = base + buf_at
+        ends_p = starts_p + max_hits * 4
+        scores_p = ends_p + max_hits * 4
+        n = self.x.ac_find_hit_lines(base, length, starts_p, ends_p, scores_p, max_hits)
+        starts = self._view(Int32Array, starts_p, n).to_py().tolist()
+        ends = self._view(Int32Array, ends_p, n).to_py().tolist()
+        scores = self._view(Uint32Array, scores_p, n).to_py().tolist()
+        return list(zip(scores, starts, ends)), base
+ 
+    def line(self, base: int, start: int, end: int) -> bytes:
+        from js import Uint8Array
+ 
+        return self._view(Uint8Array, base + start, end - start).to_bytes()
+ 
+ 
+async def build_native_lib() -> WasmLib:
+    from js import WebAssembly
+    from pyodide.ffi import to_js
+ 
+    if hashlib.sha256((C_SRC + SHIM_SRC).encode()).hexdigest() != WASM_SOURCE_SHA256:
+        raise RuntimeError("The C code changed. Run: python3 web_build.py")
+    result = await WebAssembly.instantiate(to_js(base64.b64decode(WASM_B64)))
+    return WasmLib(result.instance.exports)
+ 
+ 
+def compile_query(lib: "WasmLib", query: str) -> None:
+    lib.ac_reset()
     q = query.strip()
     if len(q) > 1:
-        pats.append((q.lower(), 12))
+        lib.ac_add(q.encode("utf-8"), 12)
     token = []
     for ch in q:
         if ch.isalnum() or ch in ("_", "-"):
             token.append(ch)
         else:
             if len(token) > 1:
-                pats.append(("".join(token).lower(), 4))
+                lib.ac_add("".join(token).encode("utf-8"), 4)
             token.clear()
     if len(token) > 1:
-        pats.append(("".join(token).lower(), 4))
-    return pats[:MAX_PATS]
+        lib.ac_add("".join(token).encode("utf-8"), 4)
+    lib.ac_compile()
  
  
-def count_overlap(text: str, pat: str) -> int:
-    n = 0
-    i = text.find(pat)
-    while i != -1:
-        n += 1
-        i = text.find(pat, i + 1)
-    return n
- 
- 
-def score_line(low: str, pats: list[tuple[str, int]]) -> int:
-    total = 0
-    seen = 0
-    for pat, weight in pats:
-        c = count_overlap(low, pat)
-        if c:
-            total += weight * c
-            seen += 1
-    return total + seen * 20 if total else 0
- 
- 
-def find_hit_lines(raw: str, pats: list[tuple[str, int]]) -> list[tuple[int, str]]:
-    low = raw.lower()
-    hits: list[tuple[int, str]] = []
- 
-    if len(low) == len(raw):
-        starts: set[int] = set()
-        for pat, _ in pats:
-            i = low.find(pat)
-            while i != -1:
-                starts.add(low.rfind("\n", 0, i) + 1)
-                nl = low.find("\n", i)
-                if nl == -1:
-                    break
-                i = low.find(pat, nl + 1)
-        for ls in sorted(starts):
-            if len(hits) >= MAX_HITS:
-                break
-            le = low.find("\n", ls)
-            if le == -1:
-                le = len(low)
-            sc = score_line(low[ls:le].rstrip("\r \t"), pats)
-            if sc > 0:
-                hits.append((sc, raw[ls:le].rstrip("\r \t")))
-    else:
-        for line_raw, line_low in zip(raw.split("\n"), low.split("\n")):
-            if len(hits) >= MAX_HITS:
-                break
-            sc = score_line(line_low.rstrip("\r \t"), pats)
-            if sc > 0:
-                hits.append((sc, line_raw.rstrip("\r \t")))
-    return hits
- 
- 
-def extract_item(line: str, fallback_url: str) -> tuple[str, str] | None:
+def extract_item(line_bytes: bytes, fallback_url: str) -> tuple[str, str] | None:
     try:
-        obj = json.loads(line)
+        obj = json.loads(line_bytes)
     except Exception:
         return None
     if not isinstance(obj, dict):
@@ -152,54 +358,203 @@ def extract_item(line: str, fallback_url: str) -> tuple[str, str] | None:
     return site_url, desc
  
  
-async def _get(url: str) -> str:
-    from pyodide.http import pyfetch
- 
-    resp = await pyfetch(url)
-    if not resp.ok:
-        return ""
-    return await resp.string()
- 
- 
-async def fetch_and_scan(url: str, pats: list[tuple[str, int]]) -> list[tuple[int, str, str]]:
+def extract_item(line_bytes: bytes, fallback_url: str) -> tuple[str, str] | None:
     try:
-        raw = await asyncio.wait_for(_get(url), timeout=8)
+        obj = json.loads(line_bytes)
     except Exception:
-        return []
-    if not raw:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    site_url = next(
+        (
+            obj[k].strip()
+            for k in ("url", "link", "website", "homepage", "repo_url", "html_url", "source_url")
+            if isinstance(obj.get(k), str) and obj[k].strip()
+        ),
+        fallback_url,
+    )
+    desc = next(
+        (
+            " ".join(obj[k].split())
+            for k in ("description", "summary", "abstract", "text", "content", "title", "name")
+            if isinstance(obj.get(k), str) and obj[k].strip()
+        ),
+        "",
+    )
+    return site_url, desc
+ 
+ 
+async def fetch_and_scan(url, lib, signal, best, top_k=15, max_hits=MAX_HITS):
+    """Download one index part and scan it. Returns None if the download failed."""
+    from js import Uint8Array, fetch
+ 
+    try:
+        # No custom headers: the browser handles gzip and caching itself.
+        resp = await fetch(url, signal=signal)
+        if not resp.ok:
+            return None
+        raw = Uint8Array.new(await resp.arrayBuffer())
+    except Exception:
+        return None
+    if signal.aborted or not raw.length:
         return []
  
+    # No "await" from here on, so nothing else can touch the engine's memory.
+    hits, base = lib.ac_find_hit_lines(raw, max_hits)
+    hits.sort(key=lambda h: h[0], reverse=True)
+    # Only decode JSON for lines that can still reach the top results.
+    floor = best[top_k - 1][0] if len(best) >= top_k else 0
     out: list[tuple[int, str, str]] = []
-    for sc, line in find_hit_lines(raw, pats):
-        parsed = extract_item(line, url)
+    for sc, s, e in hits:
+        if sc <= floor or len(out) >= top_k:
+            break
+        parsed = extract_item(lib.line(base, s, e), url)
         if parsed:
             site_url, desc = parsed
-            out.append((sc, site_url, desc))
+            out.append((sc, site_url, desc[:300]))
     return out
  
  
-async def search(urls: list[str], query: str, top_k: int = 15, timeout_sec: float = 10.0) -> list[tuple[str, str]]:
-    pats = build_patterns(query)
-    if not pats:
-        return []
-    tasks = [asyncio.ensure_future(fetch_and_scan(u, pats)) for u in urls]
-    done, pending = await asyncio.wait(tasks, timeout=timeout_sec)
-    for t in pending:
-        t.cancel()
+async def search(urls, query, lib, ctrl, top_k=15, timeout_sec=300.0, on_progress=None):
+    compile_query(lib, query)
+    best: list[tuple[int, str, str]] = []
+    done = failed = 0
+    gate = asyncio.Semaphore(IN_FLIGHT)
  
-    hits: list[tuple[int, str, str]] = []
-    for t in done:
-        try:
-            hits.extend(t.result())
-        except Exception:
-            pass
+    async def one(url):
+        async with gate:
+            if ctrl.signal.aborted:
+                return None
+            return await fetch_and_scan(url, lib, ctrl.signal, best, top_k)
  
-    hits.sort(key=lambda x: x[0], reverse=True)
-    return [(site_url, desc) for _, site_url, desc in hits[:top_k]]
+    def report():
+        if on_progress:
+            on_progress(done, len(urls), failed, best)
+ 
+    tasks = [asyncio.ensure_future(one(u)) for u in urls]
+    try:
+        for fut in asyncio.as_completed(tasks, timeout=timeout_sec):
+            hits = await fut
+            done += 1
+            if hits is None:
+                failed += 1
+            else:
+                best.extend(hits)
+                best.sort(key=lambda x: x[0], reverse=True)
+                del best[top_k:]
+            report()
+    except TimeoutError:
+        ctrl.abort()
+        failed += len(urls) - done
+        done = len(urls)
+        report()
+    return best
  
  
-async def search_web(query: str) -> str:
-    # Called from index.html. Returns JSON so the page only needs JSON.parse.
-    results = await search(URLS, query, top_k=15, timeout_sec=10.0)
-    return json.dumps([{"url": u, "desc": d} for u, d in results])
+_lib = None
+_ctrl = None
+ 
+ 
+async def init():
+    global _lib
+    _lib = await build_native_lib()
+    print(BANNER)  # shows up in the browser console
+ 
+ 
+async def web_search(query, shard, shards, send):
+    """Called by index.html. Each background worker searches its own slice of URLS."""
+    global _ctrl
+    from js import AbortController
+ 
+    if _ctrl:
+        _ctrl.abort()  # a newer search replaces the old one
+    ctrl = _ctrl = AbortController.new()
+ 
+    def progress(done, total, failed, best):
+        if ctrl is _ctrl:
+            send(json.dumps({
+                "done": done,
+                "total": total,
+                "failed": failed,
+                "hits": [{"score": s, "url": u, "desc": d} for s, u, d in best],
+            }))
+ 
+    await search(URLS[shard::shards], query, _lib, ctrl, on_progress=progress)
+ 
+ 
+def rebuild_wasm():
+    """Developer tool, not used by the website: recompile the C into this file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        files = {"engine.c": C_SRC, "shim.c": SHIM_SRC, **SHIM_HEADERS}
+        for name, text in files.items():
+            with open(os.path.join(tmp, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        exports = ["ac_reset", "ac_add", "ac_compile", "ac_score_buf", "ac_find_hit_lines", "wb_scratch"]
+        subprocess.run(
+            ["clang", "--target=wasm32", "-O3", "-nostdlib", "-fno-builtin", "-mbulk-memory", "-I.",
+             "-Wl,--no-entry", *[f"-Wl,--export={n}" for n in exports],
+             "engine.c", "shim.c", "-o", "engine.wasm"],
+            cwd=tmp, check=True,
+        )
+        with open(os.path.join(tmp, "engine.wasm"), "rb") as f:
+            b64 = base64.b64encode(f.read()).decode()
+    with open(__file__, encoding="utf-8") as f:
+        text = f.read()
+    head = text[: text.rindex("\n# --- compiled engine ---")]
+    sha = hashlib.sha256((C_SRC + SHIM_SRC).encode()).hexdigest()
+    lines = "\n".join(f'    "{b64[i:i + 96]}"' for i in range(0, len(b64), 96))
+    tail = f'\n# --- compiled engine ---\nWASM_SOURCE_SHA256 = "{sha}"\nWASM_B64 = (\n{lines}\n)\n\n{MAIN}'
+    with open(__file__, "w", encoding="utf-8") as f:
+        f.write(head + tail)
+    print("Rebuilt WebAssembly engine.")
+ 
+ 
+MAIN = 'if __name__ == "__main__" and sys.platform != "emscripten":\n    rebuild_wasm()\n'
+ 
+# --- compiled engine ---
+WASM_SOURCE_SHA256 = "15a4ba0a0ae4dc267a6c1637f22d9286ac1e005f2a8a159b273b14309c408341"
+WASM_B64 = (
+    "AGFzbQEAAAABJAZgAABgAn9/AX9gBn9/f39/fwF/YAF/AX9gAX8AYAN/f38BfwMNDAABAAECAwQFAQUDAwUDAQACBggBfwFB"
+    "kIgECwdbBwZtZW1vcnkCAAhhY19yZXNldAAABmFjX2FkZAABCmFjX2NvbXBpbGUAAgxhY19zY29yZV9idWYAAxFhY19maW5k"
+    "X2hpdF9saW5lcwAECndiX3NjcmF0Y2gACwrpEQxMAQF/AkBBACgCgIiAgAAiAA0AQQBBAUGY0sAAEIiAgIAAIgA2AoCIgIAA"
+    "CyAAQQBBmNLAABCHgICAABpBACgCgIiAgABBATYCkNJAC4kCAQR/QQAhAgJAIABFDQBBACgCgIiAgAAiA0UNACAALQAARQ0A"
+    "IAMoApTSQCIEQT9KDQBBASECIAMgBEEBajYClNJAIAMgBEECdGpBkNDAAGogATYCAAJAAkAgAC0AACIBDQBBACEADAELIABB"
+    "AWohBUEAIQADQCABQf8BcRCKgICAACEBAkBBACgCgIiAgAAiAyAAQQp0aiABQf8BcUECdGoiASgCACIADQACQCADKAKQ0kAi"
+    "AEGBCEwNAEEADwsgAyAAQQFqNgKQ0kAgASAANgIACyAFLQAAIQEgBUEBaiEFIAENAAsLIAMgAEECdGpBiLDAAGoiACAAKAIA"
+    "QQEgBHRyNgIACyACC5wDAQt/AkBBACgCgIiAgAAiAEUNACAAKAKQ0kBBAnRBCGoQhYCAgAAhAUEAKAKAiICAACECQQAhAEEA"
+    "IQMDQAJAIAIgAGoiBCgCACIFRQ0AIAIgBUECdGpBgJDAAGpBADYCACABIANBAnRqIAU2AgAgA0EBaiEDCwJAIARBBGooAgAi"
+    "BUUNACACIAVBAnRqQYCQwABqQQA2AgAgASADQQJ0aiAFNgIAIANBAWohAwsgAEEIaiIAQYAIRw0ACwJAIANBAUgNAEEAIQYg"
+    "AkGIsMAAaiEHA0AgByABIAZBAnRqKAIAIgBBAnQiBWoiBCAEKAIAIAcgAiAFakGAkMAAaigCACIFQQJ0aigCAHI2AgAgAiAA"
+    "QQp0aiEIIAIgBUEKdGohCUEAIQADQCAJIABqKAIAIQQCQAJAIAggAGoiCigCACIFRQ0AIAIgBUECdGpBgJDAAGogBDYCACAB"
+    "IANBAnRqIAU2AgAgA0EBaiEDDAELIAogBDYCAAsgAEEEaiIAQYAIRw0ACyAGQQFqIgYgA0gNAAsLIAEQhoCAgAALC8kBAQh/"
+    "QQAhAgJAIAFFDQAgAEUNAEEAKAKAiICAAEUNAEEAIQNBACEEQQAhBUEAIQYDQCAAIAVqLQAAEIqAgIAAIQICQEEAKAKAiICA"
+    "ACIHIAcgA0EKdGogAkH/AXFBAnRqKAIAIgNBAnRqQYiwwABqKAIAIghFDQAgCCECA0AgByACaEECdGpBkNDAAGooAgAgBmoh"
+    "BiACQX9qIAJxIgkhAiAJDQALIAggBHIhBAsgBUEBaiIFIAFHDQALIARpQRRsIAZqIQILIAIL3gQBDX9BACEGAkAgBUEBSA0A"
+    "IAFFDQAgAEUNAEEAKAKAiICAAEUNAEEAIQdBACEIQQAhCUEAIQoDQCAAIAlqLQAAEIqAgIAAIQsCQEEAKAKAiICAACIMIAwg"
+    "B0EKdGogC0H/AXFBAnRqKAIAIgdBAnRqQYiwwABqKAIAIg1FDQAgDSELA0AgDCALaEECdGpBkNDAAGooAgAgCmohCiALQX9q"
+    "IAtxIg4hCyAODQALIA0gCHIhCAsgCUEBaiIJIAFHDQALQQAhBiAIaUEUbEEAIAprRg0AIAFBAUgNACAFQQFIDQAgACABaiEP"
+    "QQAhBiAAIQ0DQAJAIA1BCiAPIA1rEImAgIAAIhAgDyAQGyIHIA1NDQADQCAHQX9qIgstAABBd2oiCkEXSw0BQQEgCnRBkYCA"
+    "BHFFDQEgCyEHIAsgDUsNAAsgDSEHCwJAIAcgDUYNACANRQ0AQQAoAoCIgIAARQ0AIAcgDWshEUEAIQFBACESQQAhCUEAIQoD"
+    "QCANIAlqLQAAEIqAgIAAIQsCQEEAKAKAiICAACIMIAwgAUEKdGogC0H/AXFBAnRqKAIAIgFBAnRqQYiwwABqKAIAIghFDQAg"
+    "CCELA0AgDCALaEECdGpBkNDAAGooAgAgCmohCiALQX9qIAtxIg4hCyAODQALIAggEnIhEgsgCUEBaiIJIBFHDQALIBJpQRRs"
+    "IApqIgpFDQAgAiAGQQJ0IgtqIA0gAGs2AgAgAyALaiAHIABrNgIAIAQgC2ogCjYCACAGQQFqIQYLIBBBAWogDyAQGyINIA9P"
+    "DQEgBiAFSA0ACwsgBgt1AQJ/QQBBACgChIiAgAAiAUGQiISAAEEPakFwcSABGyIBNgKIiICAAEEAIAEgAEEPakFwcWoiADYC"
+    "hIiAgAACQAJAPwBBEHQiAiAATw0AIAAgAmtB//8DakEQdkAAQX9GDQFBACgCiIiAgAAhAQsgAQ8LAAALHgACQEEAKAKIiICA"
+    "ACAARw0AQQAgADYChIiAgAALC5oBAQN/AkAgAkUNACAAIQMgAiEEAkAgAkEHcSIFRQ0AIAJBeHEhBCAAIQMDQCADIAE6AAAg"
+    "A0EBaiEDIAVBf2oiBQ0ACwsgAkEISQ0AA0AgAyABOgAHIAMgAToABiADIAE6AAUgAyABOgAEIAMgAToAAyADIAE6AAIgAyAB"
+    "OgABIAMgAToAACADQQhqIQMgBEF4aiIEDQALCyAAC+EBAQN/QQBBACgChIiAgAAiAkGQiISAAEEPakFwcSACGyIDNgKIiICA"
+    "AEEAIAMgASAAbCIEQQ9qQXBxaiIANgKEiICAAAJAAkA/AEEQdCIBIABPDQAgACABa0H//wNqQRB2QABBf0YNAUEAKAKIiICA"
+    "ACEDCwJAIARFDQACQAJAIARBB3EiAQ0AIAMhACAEIQIMAQsgBEF4cSECIAMhAANAIABBADoAACAAQQFqIQAgAUF/aiIBDQAL"
+    "CyAEQQhJDQADQCAAQgA3AAAgAEEIaiEAIAJBeGoiAg0ACwsgAw8LAAALNwACQCACRQ0AIAFB/wFxIQEDQAJAIAAtAAAgAUcN"
+    "ACAADwsgAEEBaiEAIAJBf2oiAg0ACwtBAAsTACAAQSBqIAAgAEG/f2pBGkkbC2YBAn8CQEEAKAKEiICAACIBDQBBAEGQiISA"
+    "AEEPakFwcSIBNgKEiICAAAsCQAJAPwBBEHQiAiABIABqIgBPDQAgACACa0H//wNqQRB2QABBf0YNAUEAKAKEiICAACEBCyAB"
+    "DwsAAAsApAEEbmFtZQAMC2VuZ2luZS53YXNtAXsMAAhhY19yZXNldAEGYWNfYWRkAgphY19jb21waWxlAwxhY19zY29yZV9i"
+    "dWYEEWFjX2ZpbmRfaGl0X2xpbmVzBQZtYWxsb2MGBGZyZWUHBm1lbXNldAgGY2FsbG9jCQZtZW1jaHIKB3RvbG93ZXILCndi"
+    "X3NjcmF0Y2gHEgEAD19fc3RhY2tfcG9pbnRlcgA4CXByb2R1Y2VycwEMcHJvY2Vzc2VkLWJ5AQxVYnVudHUgY2xhbmcRMTgu"
+    "MS4zICgxdWJ1bnR1MSkAOQ90YXJnZXRfZmVhdHVyZXMDKwtidWxrLW1lbW9yeSsPbXV0YWJsZS1nbG9iYWxzKwhzaWduLWV4"
+    "dA=="
+)
+ 
+if __name__ == "__main__" and sys.platform != "emscripten":
+    rebuild_wasm()
  

@@ -1,4 +1,4 @@
-name: Build search index
+name: Build search index 
  
 on:
   push:

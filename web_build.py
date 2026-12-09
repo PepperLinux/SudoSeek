@@ -1,23 +1,35 @@
 # SudoSeek Engine
 # 2026
-# Version: v0.2 Beta (web build)
+# Version: v0.3 Beta (web build)
 #
-# build.py running inside the browser (Pyodide). index.html loads this file from
+# Runs in the browser (Pyodide). index.html loads this file from
 # raw.githubusercontent.com. Visitors install nothing.
 #
-# The C engine below is unchanged. A browser has no C compiler, so it is compiled
+# Searches the word index made by build_index.py (stored on the "search-data"
+# branch), so only the few files matching your words are downloaded, and each is
+# saved in the browser so it is never downloaded twice.
+#
+# The C engine is unchanged and ranks the exact-phrase matches. It is compiled
 # ahead of time to WebAssembly (WASM_B64 at the bottom of this file).
 # Only if you EDIT the C code, rebuild once with clang + lld:
 #     python3 web_build.py
  
 import asyncio
 import base64
+import gzip
 import hashlib
+import heapq
 import json
+import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
+import zlib
+from array import array
+from itertools import accumulate
  
 C_SRC = r"""
 #include <ctype.h>
@@ -178,8 +190,9 @@ void *wb_scratch(size_t n) {
 """
 SHIM_HEADERS = {'ctype.h': 'int tolower(int c);\n', 'stdlib.h': '#include <stddef.h>\nvoid *malloc(size_t n);\nvoid *calloc(size_t a, size_t b);\nvoid free(void *p);\n', 'string.h': '#include <stddef.h>\nvoid *memset(void *d, int c, size_t n);\nvoid *memchr(const void *s, int c, size_t n);\n'}
  
-MAX_HITS = 256
-IN_FLIGHT = 3  # index parts each worker downloads at once (limits memory use)
+DATA = "https://raw.githubusercontent.com/PepperLinux/SudoSeek/search-data/"
+TOP_K = 15
+CANDIDATES = 30  # best index matches that the C engine re-ranks
  
 BANNER = (
     "             ############################      \n"
@@ -214,94 +227,51 @@ BANNER = (
     " ======================================================\n"
 )
  
-URLS: list[str] = [
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-000.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-001.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-002.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-003.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-004.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-005.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-006.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-007.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-008.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-009.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-010.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-011.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-012.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-013.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-014.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-015.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-016.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-017.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-018.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-019.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-020.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-021.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-022.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-023.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-024.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-025.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-026.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-027.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-028.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-029.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-030.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-031.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-032.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-033.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-034.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-035.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-036.jsonl",
-    "https://raw.githubusercontent.com/PepperLinux/SudoSeek/refs/heads/main/Index/part-037.jsonl",
-]
  
+# ---------------------------------------------------------------- shared with build_index.py
+ 
+WORD = re.compile(r"[^\W_]+")
+STOPWORDS = frozenset(
+    "a an and are as at be by can do does for from how i in is it of on or that the "
+    "this to was what when where which who why with you your".split()
+)
+ 
+ 
+def words(text: str) -> list[str]:
+    return [w for w in WORD.findall(text.lower()) if len(w) <= 32]
+ 
+ 
+def shard_of(term: str, shards: int) -> int:
+    return zlib.crc32(term.encode("utf-8")) % shards
+ 
+ 
+# ---------------------------------------------------------------- C engine
  
 class WasmLib:
-    """Same functions build.py gets from ctypes, backed by WebAssembly."""
+    """The functions of the C engine, running as WebAssembly."""
  
     def __init__(self, exports):
         self.x = exports
  
-    def _view(self, kind, ptr, length):
-        # Always re-read memory.buffer: it is replaced whenever memory grows.
-        return kind.new(self.x.memory.buffer, ptr, length)
+    def _write(self, data: bytes) -> int:
+        from js import Uint8Array
+        from pyodide.ffi import to_js
+ 
+        ptr = self.x.wb_scratch(len(data))
+        Uint8Array.new(self.x.memory.buffer, ptr, len(data)).set(to_js(data))
+        return ptr
  
     def ac_reset(self):
         self.x.ac_reset()
  
     def ac_add(self, pat: bytes, weight: int) -> int:
-        from js import Uint8Array
-        from pyodide.ffi import to_js
- 
-        data = pat + b"\0"
-        ptr = self.x.wb_scratch(len(data))
-        self._view(Uint8Array, ptr, len(data)).set(to_js(data))
-        return self.x.ac_add(ptr, weight)
+        return self.x.ac_add(self._write(pat + b"\0"), weight)
  
     def ac_compile(self):
         self.x.ac_compile()
  
-    def ac_find_hit_lines(self, js_bytes, max_hits: int):
-        """Scan a JavaScript Uint8Array. Returns [(score, start, end)] and the buffer address."""
-        from js import Int32Array, Uint32Array, Uint8Array
- 
-        length = js_bytes.length
-        buf_at = (length + 3) & ~3
-        base = self.x.wb_scratch(buf_at + max_hits * 12)
-        self._view(Uint8Array, base, length).set(js_bytes)
-        starts_p = base + buf_at
-        ends_p = starts_p + max_hits * 4
-        scores_p = ends_p + max_hits * 4
-        n = self.x.ac_find_hit_lines(base, length, starts_p, ends_p, scores_p, max_hits)
-        starts = self._view(Int32Array, starts_p, n).to_py().tolist()
-        ends = self._view(Int32Array, ends_p, n).to_py().tolist()
-        scores = self._view(Uint32Array, scores_p, n).to_py().tolist()
-        return list(zip(scores, starts, ends)), base
- 
-    def line(self, base: int, start: int, end: int) -> bytes:
-        from js import Uint8Array
- 
-        return self._view(Uint8Array, base + start, end - start).to_bytes()
+    def ac_score(self, data: bytes) -> int:
+        return self.x.ac_score_buf(self._write(data), len(data)) if data else 0
  
  
 async def build_native_lib() -> WasmLib:
@@ -384,102 +354,171 @@ def extract_item(line_bytes: bytes, fallback_url: str) -> tuple[str, str] | None
     return site_url, desc
  
  
-async def fetch_and_scan(url, lib, signal, best, top_k=15, max_hits=MAX_HITS):
-    """Download one index part and scan it. Returns None if the download failed."""
-    from js import Uint8Array, fetch
- 
-    try:
-        # No custom headers: the browser handles gzip and caching itself.
-        resp = await fetch(url, signal=signal)
-        if not resp.ok:
-            return None
-        raw = Uint8Array.new(await resp.arrayBuffer())
-    except Exception:
-        return None
-    if signal.aborted or not raw.length:
-        return []
- 
-    # No "await" from here on, so nothing else can touch the engine's memory.
-    hits, base = lib.ac_find_hit_lines(raw, max_hits)
-    hits.sort(key=lambda h: h[0], reverse=True)
-    # Only decode JSON for lines that can still reach the top results.
-    floor = best[top_k - 1][0] if len(best) >= top_k else 0
-    out: list[tuple[int, str, str]] = []
-    for sc, s, e in hits:
-        if sc <= floor or len(out) >= top_k:
-            break
-        parsed = extract_item(lib.line(base, s, e), url)
-        if parsed:
-            site_url, desc = parsed
-            out.append((sc, site_url, desc[:300]))
-    return out
- 
- 
-async def search(urls, query, lib, ctrl, top_k=15, timeout_sec=300.0, on_progress=None):
-    compile_query(lib, query)
-    best: list[tuple[int, str, str]] = []
-    done = failed = 0
-    gate = asyncio.Semaphore(IN_FLIGHT)
- 
-    async def one(url):
-        async with gate:
-            if ctrl.signal.aborted:
-                return None
-            return await fetch_and_scan(url, lib, ctrl.signal, best, top_k)
- 
-    def report():
-        if on_progress:
-            on_progress(done, len(urls), failed, best)
- 
-    tasks = [asyncio.ensure_future(one(u)) for u in urls]
-    try:
-        for fut in asyncio.as_completed(tasks, timeout=timeout_sec):
-            hits = await fut
-            done += 1
-            if hits is None:
-                failed += 1
-            else:
-                best.extend(hits)
-                best.sort(key=lambda x: x[0], reverse=True)
-                del best[top_k:]
-            report()
-    except TimeoutError:
-        ctrl.abort()
-        failed += len(urls) - done
-        done = len(urls)
-        report()
-    return best
- 
+# ---------------------------------------------------------------- download once
  
 _lib = None
-_ctrl = None
+_meta = None
+_cache = None
+_files: dict = {}  # path -> decoded contents, for this visit
+_downloaded = 0
+ 
+ 
+async def _open_cache(name):
+    from js import caches
+ 
+    try:
+        return await caches.open(name)
+    except Exception:
+        return None  # private windows may refuse storage; searching still works
+ 
+ 
+async def _load_meta():
+    """meta.json is tiny and says which build of the index is current."""
+    from js import Response, caches, fetch
+ 
+    store = await _open_cache("sudoseek-meta")
+    text = None
+    try:
+        resp = await fetch(DATA + "meta.json", cache="no-cache")
+        if resp.ok:
+            text = await resp.text()
+            if store:
+                await store.put(DATA + "meta.json", Response.new(text))
+    except Exception:
+        pass
+    if text is None and store:
+        saved = await store.match(DATA + "meta.json")
+        if saved:
+            text = await saved.text()
+    if text is None:
+        raise RuntimeError("Search index not found. Check the Actions tab of the repository.")
+    meta = json.loads(text)
+    try:  # throw away files saved from older builds of the index
+        for name in (await caches.keys()).to_py():
+            if name.startswith("sudoseek-") and name not in ("sudoseek-meta", "sudoseek-" + meta["build"]):
+                await caches.delete(name)
+    except Exception:
+        pass
+    return meta
+ 
+ 
+async def _download(path: str) -> bytes:
+    """Return one index file, from the browser's saved copy when there is one."""
+    global _downloaded
+    from js import Uint8Array, fetch
+ 
+    url = f"{DATA}{path}?v={_meta['build']}"
+    if _cache:
+        saved = await _cache.match(url)
+        if saved:
+            return Uint8Array.new(await saved.arrayBuffer()).to_bytes()
+    resp = await fetch(url)
+    if not resp.ok:
+        raise RuntimeError(f"{path}: HTTP {resp.status}")
+    copy = resp.clone()
+    data = Uint8Array.new(await resp.arrayBuffer()).to_bytes()
+    _downloaded += len(data)
+    if _cache:
+        try:
+            await _cache.put(url, copy)
+        except Exception:
+            pass  # storage full
+    return data
+ 
+ 
+async def _load(path: str, decode):
+    if path not in _files:
+        _files[path] = decode(gzip.decompress(await _download(path)))
+    return _files[path]
+ 
+ 
+def _decode_terms(blob: bytes):
+    head = 4 + int.from_bytes(blob[:4], "little")
+    return json.loads(blob[4:head]), blob[head:]
+ 
+ 
+async def _postings(term: str):
+    """(document ids, weights) for one word."""
+    table, body = await _load(f"terms/{shard_of(term, _meta['shards']):04d}.gz", _decode_terms)
+    if term not in table:
+        return [], []
+    offset, count = table[term]
+    packed = array("I", body[offset * 4 : (offset + count) * 4])  # little-endian, like WebAssembly
+    return list(accumulate(v >> 8 for v in packed)), [v & 255 for v in packed]
+ 
+ 
+# ---------------------------------------------------------------- search
+ 
+async def search(query: str, lib, top_k: int = TOP_K) -> list[dict]:
+    all_terms = list(dict.fromkeys(words(query)))[:12]
+    terms = [t for t in all_terms if t not in STOPWORDS] or all_terms
+    if not terms:
+        return []
+ 
+    total = _meta["docs"]
+    score: dict[int, float] = {}
+    matched: dict[int, int] = {}
+    for ids, weights in await asyncio.gather(*map(_postings, terms)):
+        if not ids:
+            continue
+        idf = math.log(1 + (total - len(ids) + 0.5) / (len(ids) + 0.5))
+        for doc, w in zip(ids, weights):
+            score[doc] = score.get(doc, 0.0) + idf * w
+            matched[doc] = matched.get(doc, 0) + 1
+ 
+    # Pages containing more of your words come first, then the higher score.
+    best = heapq.nlargest(CANDIDATES, score, key=lambda d: (matched[d], score[d]))
+    size = _meta["chunk"]
+    paths = list(dict.fromkeys(f"docs/{d // size:05d}.gz" for d in best))
+    chunks = dict(zip(paths, await asyncio.gather(*(_load(p, json.loads) for p in paths))))
+ 
+    compile_query(lib, query)  # your C Aho-Corasick engine
+    ranked = []
+    for d in best:
+        chunk = chunks[f"docs/{d // size:05d}.gz"]
+        url, title, desc, host, icon = chunk[d % size]
+        phrase = lib.ac_score(f"{title}\n{url}\n{desc}".encode("utf-8"))
+        item = {"url": url, "title": title or host, "desc": desc, "host": host, "icon": icon}
+        ranked.append((matched[d], score[d] * (1 + min(phrase, 200) / 200), item))
+    ranked.sort(key=lambda r: r[:2], reverse=True)
+ 
+    results, seen = [], set()
+    for _, _, item in ranked:
+        if item["url"] not in seen:
+            seen.add(item["url"])
+            results.append(item)
+    results = results[:top_k]
+ 
+    async def logo(item):  # only the sites actually shown
+        if item["icon"]:
+            try:
+                item["icon"] = await _load(f"icons/{item['icon']}.gz", bytes.decode)
+            except Exception:
+                item["icon"] = ""
+ 
+    await asyncio.gather(*map(logo, results))
+    return results
  
  
 async def init():
-    global _lib
+    global _lib, _meta, _cache
     _lib = await build_native_lib()
+    _meta = await _load_meta()
+    _cache = await _open_cache("sudoseek-" + _meta["build"])
     print(BANNER)  # shows up in the browser console
  
  
-async def web_search(query, shard, shards, send):
-    """Called by index.html. Each background worker searches its own slice of URLS."""
-    global _ctrl
-    from js import AbortController
+_busy = None
  
-    if _ctrl:
-        _ctrl.abort()  # a newer search replaces the old one
-    ctrl = _ctrl = AbortController.new()
  
-    def progress(done, total, failed, best):
-        if ctrl is _ctrl:
-            send(json.dumps({
-                "done": done,
-                "total": total,
-                "failed": failed,
-                "hits": [{"score": s, "url": u, "desc": d} for s, u, d in best],
-            }))
- 
-    await search(URLS[shard::shards], query, _lib, ctrl, on_progress=progress)
+async def web_search(query: str) -> str:
+    """Called by index.html."""
+    global _busy, _downloaded
+    _busy = _busy or asyncio.Lock()
+    async with _busy:  # the C engine holds one query at a time
+        start, _downloaded = time.time(), 0
+        results = await search(query, _lib)
+        return json.dumps({"results": results, "seconds": time.time() - start, "bytes": _downloaded})
  
  
 def rebuild_wasm():

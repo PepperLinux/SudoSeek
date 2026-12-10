@@ -268,7 +268,6 @@ twitch twitch.tv
 discord discord.com
 telegram telegram.org
 signal signal.org
-root rootapp.com
 snapchat snapchat.com
 pinterest pinterest.com
 ebay ebay.com
@@ -335,6 +334,8 @@ shodan shodan.io
 virustotal virustotal.com
 owasp owasp.org
 mozilla mozilla.org
+sudoseek sudoseek.root.sx
+root rootapp.com
 """
  
 OFFICIAL = dict(line.split() for line in OFFICIAL_SITES.split("\n") if line.strip())

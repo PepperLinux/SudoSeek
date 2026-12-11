@@ -9,13 +9,13 @@
 <br>
 
 <!-- ============ STATUS BAR ============ -->
-<img src="https://img.shields.io/badge/STATUS-CURRENTLY%20BUILDING-FFB000?style=for-the-badge&labelColor=1b1b1f" alt="Status: Beta">
+<img src="https://img.shields.io/badge/STATUS-BETA%20B-FFB000?style=for-the-badge&labelColor=1b1b1f" alt="Status: Beta">
 
 <br><br>
 
 <img src="https://img.shields.io/badge/1-NOT%20OUT-6e7681?style=flat-square&labelColor=1b1b1f" alt="Not out">
 <img src="https://img.shields.io/badge/%E2%9E%9C-2b2b30?style=flat-square" alt="">
-<img src="https://img.shields.io/badge/2-CURRENTLY%20BUILDING-FFB000?style=flat-square&labelColor=1b1b1f" alt="Beta Release Out!">
+<img src="https://img.shields.io/badge/2-Beta-FFB000?style=flat-square&labelColor=1b1b1f" alt="Beta Release Out!">
 <img src="https://img.shields.io/badge/%E2%9E%9C-2b2b30?style=flat-square" alt="">
 <img src="https://img.shields.io/badge/3-V1%20RELEASE%20OUT-3a3a40?style=flat-square&labelColor=1b1b1f" alt="V1 release out">
 
